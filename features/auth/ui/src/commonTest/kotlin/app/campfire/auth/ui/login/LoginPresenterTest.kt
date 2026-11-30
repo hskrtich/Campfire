@@ -141,6 +141,113 @@ class LoginPresenterTest {
   }
 
   @Test
+  fun `whitespace typed into the server url is dropped`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      awaitItem().eventSink(LoginUiEvent.ServerUrl(" https://carol. example.net\t\n"))
+
+      assertThat(awaitItemMatching { it.serverUrl.isNotEmpty() }.serverUrl).isEqualTo(CAROL_URL)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `checking the server skips the wait for typing to stop`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      val state = awaitItem()
+      state.eventSink(LoginUiEvent.ServerUrl(CAROL_URL))
+      state.eventSink(LoginUiEvent.CheckServer)
+
+      awaitItemMatching { it.connectionState is ConnectionState.Success }
+      assertThat(testScheduler.currentTime).isEqualTo(0L)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `the server is checked once typing stops`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      awaitItem().eventSink(LoginUiEvent.ServerUrl(CAROL_URL))
+
+      awaitItemMatching { it.connectionState is ConnectionState.Success }
+      assertThat(testScheduler.currentTime).isEqualTo(500L)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `a check asked for stays asked for until the address changes`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      val state = awaitItem()
+      state.eventSink(LoginUiEvent.ServerUrl(CAROL_URL))
+      state.eventSink(LoginUiEvent.CheckServer)
+      assertThat(awaitItemMatching { it.connectionState is ConnectionState.Success }.serverCheckRequested).isTrue()
+
+      state.eventSink(LoginUiEvent.ServerUrl("$CAROL_URL:13378"))
+
+      awaitItemMatching { it.serverUrl.endsWith(":13378") && !it.serverCheckRequested }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `typing after a check was asked for waits for typing to stop again`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      val state = awaitItem()
+      state.eventSink(LoginUiEvent.ServerUrl("https://carol"))
+      state.eventSink(LoginUiEvent.CheckServer)
+      state.eventSink(LoginUiEvent.ServerUrl(CAROL_URL))
+
+      awaitItemMatching { it.serverUrl == CAROL_URL && it.connectionState is ConnectionState.Success }
+      assertThat(testScheduler.currentTime).isEqualTo(500L)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `filling in the scheme that connected keeps the check asked for`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      val state = awaitItem()
+      state.eventSink(LoginUiEvent.ServerUrl("carol.example.net"))
+      state.eventSink(LoginUiEvent.CheckServer)
+
+      val found =
+        awaitItemMatching { it.serverUrl != "carol.example.net" && it.connectionState is ConnectionState.Success }
+      assertThat(found.serverCheckRequested).isTrue()
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `changing network settings clears the check asked for`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      val state = awaitItem()
+      state.eventSink(LoginUiEvent.ServerUrl(CAROL_URL))
+      state.eventSink(LoginUiEvent.CheckServer)
+      awaitItemMatching { it.serverCheckRequested }
+
+      state.eventSink(LoginUiEvent.ChangeNetworkSettings(null.withCloudflareServiceToken("id", "secret")))
+
+      awaitItemMatching { !it.serverCheckRequested }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun `picking a restored account clears the check asked for`() = runTest {
+    presenter(LoginScreen.Additional).test {
+      val state = awaitItemMatching { it.restorableAccounts.isNotEmpty() }
+      state.eventSink(LoginUiEvent.ServerUrl(CAROL_URL))
+      state.eventSink(LoginUiEvent.CheckServer)
+      awaitItemMatching { it.serverCheckRequested }
+
+      state.eventSink(LoginUiEvent.SelectRestorableAccount(BOB))
+
+      awaitItemMatching { it.serverUrl == BOB.serverUrl && !it.serverCheckRequested }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
   fun `a server behind Cloudflare Access asks for a service token`() = runTest {
     authRepository = FakeAuthRepository(accessClientId = "good.access")
 

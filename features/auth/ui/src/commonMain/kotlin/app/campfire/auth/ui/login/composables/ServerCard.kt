@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.campfire.auth.ui.login.AuthError
 import app.campfire.auth.ui.login.ConnectionState
+import app.campfire.auth.ui.login.withoutWhitespace
 import app.campfire.auth.ui.shared.AuthSharedTransitionKey
 import app.campfire.auth.ui.shared.AuthSharedTransitionKey.ElementType
 import app.campfire.auth.ui.shared.AuthSharedTransitionKey.ElementType.Card
@@ -132,6 +133,8 @@ internal fun ServerCard(
   onServerNameChange: (String) -> Unit,
   serverUrl: String,
   onServerUrlChange: (String) -> Unit,
+  onCheckServer: () -> Unit,
+  serverCheckRequested: Boolean,
   urlState: ServerUrlFieldState,
   networkSettings: NetworkSettings?,
   onEditNetworkSettingsClick: () -> Unit,
@@ -161,9 +164,13 @@ internal fun ServerCard(
     }
   }
 
+  // The username field only appears once the server is found, and only if it takes a password
+  val hasUsernameField = (connectionState as? ConnectionState.Success)?.authMethodState?.passwordAuthEnabled == true
+
   LaunchedEffect(connectionState) {
-    // The password field focuses itself when it appears
-    if (connectionState is ConnectionState.Success && !focusPassword) {
+    // The password field focuses itself when it appears. A check asked for with enter leaves the
+    // cursor in the server address; enter again moves on.
+    if (hasUsernameField && !focusPassword && !serverCheckRequested) {
       focusManager.moveFocus(FocusDirection.Next)
     }
   }
@@ -206,9 +213,10 @@ internal fun ServerCard(
     OutlinedTextField(
       enabled = !isAuthenticating,
       value = urlState.value,
-      onValueChange = {
-        urlState.value = it
-        if (it.text != serverUrl) onServerUrlChange(it.text)
+      onValueChange = { raw ->
+        val value = raw.withoutWhitespace()
+        urlState.value = value
+        if (value.text != serverUrl) onServerUrlChange(value.text)
       },
       label = { Text(stringResource(Res.string.label_server_url)) },
       leadingIcon = {
@@ -267,6 +275,17 @@ internal fun ServerCard(
         keyboardType = KeyboardType.Uri,
         autoCorrectEnabled = false,
         imeAction = ImeAction.Next,
+      ),
+      // Until the username field appears there's nowhere to move on to, so check the server
+      // instead and stay put
+      keyboardActions = KeyboardActions(
+        onNext = {
+          when {
+            hasUsernameField -> usernameFocus.requestFocus()
+            connectionState is ConnectionState.Success -> Unit
+            else -> onCheckServer()
+          }
+        },
       ),
       isError = connectionState is ConnectionState.Error ||
         (connectionState as? ConnectionState.AccessProtected)?.serviceTokenRejected == true,

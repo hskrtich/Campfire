@@ -23,6 +23,7 @@ import app.campfire.auth.ui.BuildConfig
 import app.campfire.auth.ui.login.LoginUiEvent.AddCampsite
 import app.campfire.auth.ui.login.LoginUiEvent.ChangeNetworkSettings
 import app.campfire.auth.ui.login.LoginUiEvent.ChangeTheme
+import app.campfire.auth.ui.login.LoginUiEvent.CheckServer
 import app.campfire.auth.ui.login.LoginUiEvent.DismissRestorableAccount
 import app.campfire.auth.ui.login.LoginUiEvent.NavigateBack
 import app.campfire.auth.ui.login.LoginUiEvent.Password
@@ -122,6 +123,9 @@ class LoginPresenter(
     var theme by remember { mutableStateOf<AppTheme.Fixed>(AppTheme.Fixed.Tent) }
     var serverName by remember { mutableStateOf(initialServerName) }
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
+    // Each request re-checks, even when one is already showing: e.g. enter again after an error
+    var checkServerRequests by remember { mutableStateOf(0) }
+    var serverCheckRequested by remember { mutableStateOf(false) }
     var networkSettings by remember {
       mutableStateOf(connectLink?.let { null.withCloudflareServiceToken(it.clientId, it.clientSecret) })
     }
@@ -165,6 +169,8 @@ class LoginPresenter(
     val connectionState = connectionState(
       serverUrl = serverUrl,
       networkSettings = networkSettings,
+      checkServerRequests = checkServerRequests,
+      skipTypingDelay = serverCheckRequested,
       onUrlResolved = { serverUrl = it },
     )
 
@@ -297,6 +303,7 @@ class LoginPresenter(
       restoredTheme = restoredTheme,
       focusPassword = isRestoringAccount && password.isEmpty(),
       canScanSetupCode = qrCodeScanner.isSupported,
+      serverCheckRequested = serverCheckRequested,
     ) { event ->
       when (event) {
         NavigateBack -> {
@@ -305,16 +312,27 @@ class LoginPresenter(
         }
 
         is ChangeTheme -> theme = event.theme
-        is ChangeNetworkSettings -> networkSettings = event.settings
+        is ChangeNetworkSettings -> {
+          serverCheckRequested = false
+          networkSettings = event.settings
+        }
         is UserName -> username = event.userName
         is Password -> {
           password = event.password
           isSavedPassword = false
         }
         is ServerName -> serverName = event.serverName
-        is ServerUrl -> serverUrl = event.url
+        is ServerUrl -> {
+          serverCheckRequested = false
+          serverUrl = event.url.withoutWhitespace()
+        }
+        CheckServer -> {
+          serverCheckRequested = true
+          checkServerRequests++
+        }
 
         is SelectRestorableAccount -> {
+          serverCheckRequested = false
           serverName = event.account.serverName
           serverUrl = event.account.serverUrl
           username = event.account.userName
@@ -354,18 +372,23 @@ class LoginPresenter(
    * Probes [serverUrl] for a reachable Audiobookshelf server. Scheme-less input (e.g.
    * `192.168.1.50:13378` or `abs.example.com`) is probed with both schemes via
    * [serverUrlProbeCandidates]; when one connects, [onUrlResolved] is invoked with the
-   * full URL so the field reflects the scheme that actually worked.
+   * full URL so the field reflects the scheme that actually worked. Each new
+   * [checkServerRequests] probes again, right away when [skipTypingDelay] rather than waiting for
+   * the user to stop typing.
    */
   @Composable
   private fun connectionState(
     serverUrl: String,
     networkSettings: NetworkSettings?,
+    checkServerRequests: Int,
+    skipTypingDelay: Boolean,
     onUrlResolved: (String) -> Unit,
   ): ConnectionState? {
     var connectionState by remember { mutableStateOf<ConnectionState?>(null) }
     var autoResolvedUrl by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(serverUrl, networkSettings) {
+    // Keyed on skipTypingDelay too, so a probe never runs with a stale one
+    LaunchedEffect(serverUrl, networkSettings, checkServerRequests, skipTypingDelay) {
       if (serverUrl.isBlank()) {
         connectionState = null
         return@LaunchedEffect
@@ -381,7 +404,7 @@ class LoginPresenter(
       connectionState = ConnectionState.Loading
 
       // Give the user some time to type the URL
-      delay(PING_DELAY)
+      if (!skipTypingDelay) delay(PING_DELAY)
 
       val candidates = serverUrlProbeCandidates(serverUrl)
         .filter { candidate ->

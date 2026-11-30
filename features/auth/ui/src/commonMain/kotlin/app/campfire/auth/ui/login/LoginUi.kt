@@ -192,6 +192,8 @@ internal fun LoginUiContent(
       onServerNameChange = { eventSink(LoginUiEvent.ServerName(it)) },
       serverUrl = state.serverUrl,
       onServerUrlChange = { eventSink(LoginUiEvent.ServerUrl(it)) },
+      onCheckServer = { eventSink(LoginUiEvent.CheckServer) },
+      serverCheckRequested = state.serverCheckRequested,
       urlState = urlFieldState,
       networkSettings = state.networkSettings,
       onEditNetworkSettingsClick = {

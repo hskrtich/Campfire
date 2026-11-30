@@ -31,6 +31,11 @@ data class LoginUiState(
   val focusPassword: Boolean = false,
   /** Whether this device can scan a setup link's QR code. */
   val canScanSetupCode: Boolean = false,
+  /**
+   * The user asked to check the server and hasn't changed the address or network settings since.
+   * Finding the server then leaves the cursor in the server address instead of moving on.
+   */
+  val serverCheckRequested: Boolean = false,
 
   val eventSink: (LoginUiEvent) -> Unit,
 ) : CircuitUiState
@@ -52,6 +57,7 @@ sealed interface LoginUiEvent : CircuitUiEvent {
   data class ChangeTheme(val theme: AppTheme.Fixed) : LoginUiEvent
   data class ServerName(val serverName: String) : LoginUiEvent
   data class ServerUrl(val url: String) : LoginUiEvent
+  data object CheckServer : LoginUiEvent
   data class UserName(val userName: String) : LoginUiEvent
   data class Password(val password: String) : LoginUiEvent
   data class ChangeNetworkSettings(val settings: NetworkSettings) : LoginUiEvent
